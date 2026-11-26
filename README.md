@@ -1,8 +1,8 @@
 # enum-repr
 
-[![Build Status](https://travis-ci.org/dmnsafonov/enum-repr.svg?branch=master)](https://travis-ci.org/dmnsafonov/enum-repr)
-[![Crates.io](https://img.shields.io/crates/v/enum-repr.svg)](https://crates.io/crates/enum-repr)
-[![Documentation](https://docs.rs/enum-repr/badge.svg)](https://docs.rs/enum-repr)
+[![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/domisafonova/enum-repr/build.yml)](https://github.com/domisafonova/enum-repr/actions/workflows/build.yml)
+[![Crates.io Version](https://img.shields.io/crates/v/enum-repr)](https://crates.io/crates/enum-repr)
+[![docs.rs](https://img.shields.io/docsrs/enum-repr)](https://docs.rs/enum-repr/)
 
 Generate enum repr conversions compatible with type aliases.  Works on `no_std`.
 
@@ -36,6 +36,10 @@ fn main() {
     assert!(IpProto::from_repr(12345).is_none());
 }
 ```
+
+# Changes
+
+Version 0.3.0 fixed a bug that allowed parameter duplicates.
 
 # License
 

@@ -1,14 +1,18 @@
 [package]
 name = "enum-repr"
-version = "0.2.6"
-edition = "2018"
-authors = ["Dmitry Safonov <dimanss47@dimanss47.net>"]
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.85.0"
+authors = ["Dominica Safonova <domi@domisafonova.net>"]
 description = "Derive enum repr conversions compatible with type aliases."
-repository = "https://github.com/dmnsafonov/enum-repr"
+repository = "https://github.com/domisafonova/enum-repr"
 readme = "README.md"
 keywords = ["constant", "discriminant", "enum", "repr"]
 categories = ["no-std", "rust-patterns"]
 license = "MIT OR Apache-2.0"
+
+[exclude]
+["test/"]
 
 [lib]
 proc-macro = true
@@ -16,10 +20,7 @@ proc-macro = true
 [dependencies]
 proc-macro2 = "^1"
 quote = "^1"
-syn = { version = "^1", features = ["full"] }
+syn = { version = "^3", features = ["full"] }
 
 [dev-dependencies]
-libc = "^0.2.42"
-
-[badges]
-travis-ci = { repository = "dmnsafonov/enum-repr" }
+libc = "^0.2.191"

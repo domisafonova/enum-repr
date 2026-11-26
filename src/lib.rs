@@ -5,7 +5,6 @@
 // except according to those terms.
 
 #![warn(clippy::pedantic)]
-
 #![recursion_limit = "128"]
 
 //! Generate enum repr conversions compatible with type aliases.
@@ -217,53 +216,44 @@
 //! assert_eq!(size_of::<u8>(), size_of::<Test>());
 //! ```
 
-extern crate proc_macro;
-extern crate proc_macro2;
-#[macro_use] extern crate quote;
-extern crate syn;
-
-use std::iter;
-
-use proc_macro2::Span;
-use proc_macro::TokenStream;
-use quote::ToTokens;
-use syn::*;
-
-type Args = punctuated::Punctuated<NestedMeta, token::Comma>;
-
-struct ArgsWrapper {
-    args: Args,
-}
-
-impl syn::parse::Parse for ArgsWrapper {
-    fn parse(input: syn::parse::ParseStream) -> syn::parse::Result<Self> {
-        Args::parse_terminated(input).map(|args| Self { args })
-    }
-}
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, quote};
+use syn::{
+    Expr, Fields, Ident, ItemEnum, LitBool, LitStr, Variant, parse_quote, punctuated, token,
+};
+// use syn::*;
 
 /// The code generator
 #[allow(non_snake_case)]
 #[proc_macro_attribute]
 pub fn EnumRepr(
-    args: TokenStream,
-    input: TokenStream
-) -> TokenStream {
-    let input = syn::parse::<ItemEnum>(input)
-        .expect("#[EnumRepr] must only be used on enums");
+    args: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    EnumRepr_impl(args.into(), input.into()).into()
+}
+
+#[allow(non_snake_case)]
+fn EnumRepr_impl(args: TokenStream, input: TokenStream) -> TokenStream {
+    let input = syn::parse2::<ItemEnum>(input).expect("#[EnumRepr] must only be used on enums");
     validate(&input.variants);
 
-    let (repr_ty, implicit) = get_repr_type(args);
+    let (repr_ty, implicit) = match get_args(args) {
+        Ok(v) => v,
+        Err(e) => panic!("invalid arguments: {e}"),
+    };
     let compiler_repr_ty = match repr_ty.to_string().as_str() {
-        "i8" | "i16" | "i32" | "i64" | "i128"
-        | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => repr_ty.clone(),
-        _ => Ident::new(&"isize", Span::call_site())
+        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => {
+            repr_ty.clone()
+        }
+        _ => Ident::new("isize", Span::call_site()),
     };
 
     let new_enum = convert_enum(&input, &compiler_repr_ty, implicit);
-    let mut ret: TokenStream = new_enum.into_token_stream().into();
+    let mut ret: TokenStream = new_enum.into_token_stream();
 
-    let gen = generate_code(&input, &repr_ty);
-    ret.extend(gen);
+    let generated = generate_code(&input, &repr_ty);
+    ret.extend(generated);
     ret
 }
 
@@ -271,32 +261,20 @@ fn generate_code(input: &ItemEnum, repr_ty: &Ident) -> TokenStream {
     let ty = input.ident.clone();
     let vis = input.vis.clone();
     let (names, discrs) = extract_variants(input);
-    let vars_len = input.variants.len();
 
-    let (names2, discrs2, discrs3) =
-        (names.clone(), discrs.clone(), discrs.clone());
-    let repr_ty2 = repr_ty.clone();
-    let repr_ty3 = repr_ty.clone();
-    let ty_repeat = iter::repeat(ty.clone()).take(vars_len);
-    let ty_repeat2 = ty_repeat.clone();
-    let repr_ty_repeat = iter::repeat(repr_ty.clone()).take(vars_len);
-    let repr_ty_repeat2 = repr_ty_repeat.clone();
-    let repr_ty_repeat3 = repr_ty_repeat.clone();
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
-    let (impl_generics, ty_generics, where_clause) =
-        input.generics.split_for_impl();
-
-    let ret: TokenStream = quote! {
+    quote! {
         impl #impl_generics #ty #ty_generics #where_clause {
-            #vis fn repr(&self) -> #repr_ty2 {
+            #vis fn repr(&self) -> #repr_ty {
                 match self {
-                    #( #ty_repeat2::#names2 => #discrs2 as #repr_ty_repeat ),*
+                    #( #ty::#names => #discrs as #repr_ty ),*
                 }
             }
 
-            #vis fn from_repr(x: #repr_ty3) -> Option<#ty> {
+            #vis fn from_repr(x: #repr_ty) -> Option<#ty> {
                 match x {
-                    #( x if x == #discrs as #repr_ty_repeat2 => Some(#ty_repeat::#names), )*
+                    #( x if x == #discrs as #repr_ty => Some(#ty::#names), )*
                     _ => None
                 }
             }
@@ -304,87 +282,89 @@ fn generate_code(input: &ItemEnum, repr_ty: &Ident) -> TokenStream {
             #[doc(hidden)]
             #[allow(dead_code)]
             fn _enum_repr_typecheck() {
-                #( let _x: #repr_ty_repeat3 = #discrs3; )*
-                panic!("don't call me!")
+                #( let _x: #repr_ty = #discrs; )*
+                unreachable!("don't call me!")
             }
         }
-    }.into();
-    ret
+
+        impl From<#ty> for #repr_ty {
+            fn from(value: #ty) -> Self {
+                #ty::repr(&value)
+            }
+        }
+
+        impl TryFrom<#repr_ty> for #ty {
+            type Error = ();
+            fn try_from(value: #repr_ty) -> Result<Self, Self::Error> {
+                Self::from_repr(value).ok_or(())
+            }
+        }
+    }
 }
 
 fn extract_variants(input: &ItemEnum) -> (Vec<Ident>, Vec<Expr>) {
     let mut prev_expr: Option<Expr> = None;
-    let (names, discrs): (Vec<_>, Vec<_>) = input.variants.iter()
+    let (names, discrs): (Vec<_>, Vec<_>) = input
+        .variants
+        .iter()
         .map(|x| {
             let expr = match x.discriminant.as_ref() {
                 Some(discr) => discr.1.clone(),
                 None => match prev_expr {
                     Some(ref old_expr) => parse_quote!( 1 + #old_expr ),
-                    None => parse_quote!( 0 ),
-                }
+                    None => parse_quote!(0),
+                },
             };
             prev_expr = Some(expr.clone());
-            ( x.ident.clone(), expr )
-        }).unzip();
+            (x.ident.clone(), expr)
+        })
+        .unzip();
     (names, discrs)
 }
 
-fn get_repr_type(args: TokenStream) -> (Ident, bool) {
-    let mut repr_type = None;
-    let mut implicit = false;
-    let args = syn::parse::<ArgsWrapper>(args)
-        .expect("specify repr type in format \"#[EnumRepr]\"").args;
-    args.iter().for_each(|arg| {
-            match arg {
-                NestedMeta::Meta(Meta::NameValue(MetaNameValue {
-                    path, lit, ..
-                })) => {
-                    let param = path.get_ident().unwrap().to_string();
-                    if param == "type" {
-                        repr_type = match lit {
-                            Lit::Str(repr_ty) => Some(Ident::new(
-                                &repr_ty.value(),
-                                Span::call_site()
-                            )),
-                            _ => panic!("\"type\" parameter must be a string")
-                        }
-                    } else if param == "implicit" {
-                        implicit = match lit {
-                            Lit::Bool(imp) => imp.value,
-                            _ => panic!("\"implicit\" parameter must be bool")
-                        }
-                    } else {
-                        eprintln!("{}", param);
-                        panic!("#[EnumRepr] accepts arguments named \
-                            \"type\" and \"implicit\"")
-                    }
-                },
-                _ => panic!("specify repr type in format \
-                    \"#[EnumRepr(type = \"TYPE\")]\"")
+fn get_args(args: TokenStream) -> syn::Result<(Ident, bool)> {
+    let mut repr_type: Option<Ident> = None;
+    let mut implicit: Option<bool> = None;
+    let parser = syn::meta::parser(|meta| {
+        if meta.path.is_ident("type") {
+            if repr_type.is_some() {
+                return Err(meta.error("duplicate property"));
             }
-        });
+            repr_type = Some(Ident::new(
+                &meta.value()?.parse::<LitStr>()?.value(),
+                Span::call_site(),
+            ));
+            Ok(())
+        } else if meta.path.is_ident("implicit") {
+            if implicit.is_some() {
+                return Err(meta.error("duplicate property"));
+            }
+            implicit = Some(meta.value()?.parse::<LitBool>()?.value);
+            Ok(())
+        } else {
+            Err(meta.error("unsupported property"))
+        }
+    });
+    syn::parse::Parser::parse2(parser, args)?;
     match repr_type {
-        Some(repr_ty) => (repr_ty, implicit),
-        None => panic!("\"type \" parameter is required")
+        Some(repr_ty) => Ok((repr_ty, implicit.unwrap_or(false))),
+        None => panic!("\"type \" parameter is required"),
     }
 }
 
 fn validate(vars: &punctuated::Punctuated<Variant, token::Comma>) {
     for i in vars {
         match i.fields {
-            Fields::Named(_) | Fields::Unnamed(_) =>
-                panic!("the enum's fields must \
-                    be in the \"ident = discriminant\" form"),
-            Fields::Unit => ()
+            Fields::Named(_) | Fields::Unnamed(_) => panic!(
+                "the enum's fields must \
+                    be in the \"ident = discriminant\" form"
+            ),
+            Fields::Unit => (),
         }
     }
 }
 
-fn convert_enum(
-    input: &ItemEnum,
-    compiler_repr_ty: &Ident,
-    implicit: bool
-) -> ItemEnum {
+fn convert_enum(input: &ItemEnum, compiler_repr_ty: &Ident, implicit: bool) -> ItemEnum {
     let mut variants = input.variants.clone();
 
     let mut prev_expr: Option<Expr> = None;
@@ -394,6 +374,7 @@ fn convert_enum(
             let old_expr = discr.1.into_token_stream();
             (discr.0, parse_quote!( (#old_expr) as #compiler_repr_ty ))
         } else {
+            #[allow(clippy::manual_assert)]
             if !implicit {
                 panic!("use implicit = true to enable implicit discriminants")
             }
@@ -404,7 +385,12 @@ fn convert_enum(
                 parse_quote!( 0 as #compiler_repr_ty )
             };
 
-            (syn::token::Eq { spans: [Span::call_site(),] }, expr)
+            (
+                syn::token::Eq {
+                    spans: [Span::call_site()],
+                },
+                expr,
+            )
         };
         prev_expr = Some(new_expr.clone());
         var.discriminant = Some((eq, new_expr));
@@ -417,6 +403,29 @@ fn convert_enum(
     ItemEnum {
         variants,
         attrs,
-        .. ret
+        ..ret
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::EnumRepr_impl;
+
+    #[test]
+    #[should_panic(expected = "duplicate property")]
+    fn duplicate_type() {
+        let input_args = quote! { type = "u8", type = "u8" }.into();
+        let input_body = quote! { enum A { A = 1 } }.into();
+        EnumRepr_impl(input_args, input_body);
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate property")]
+    fn duplicate_implicit() {
+        let input_args = quote! { implicit = false, implicit = false }.into();
+        let input_body = quote! { enum A { A = 1 } }.into();
+        EnumRepr_impl(input_args, input_body);
     }
 }
