@@ -219,7 +219,7 @@
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
 use syn::{
-    Expr, Fields, Ident, ItemEnum, LitBool, LitStr, Variant, parse_quote, punctuated, token,
+    Expr, Fields, Ident, ItemEnum, LitBool, LitStr, Path, Variant, parse_quote, punctuated, token,
 };
 // use syn::*;
 
@@ -242,12 +242,17 @@ fn EnumRepr_impl(args: TokenStream, input: TokenStream) -> TokenStream {
         Ok(v) => v,
         Err(e) => panic!("invalid arguments: {e}"),
     };
-    let compiler_repr_ty = match repr_ty.to_string().as_str() {
-        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => {
-            repr_ty.clone()
+    let compiler_repr_ty = if let Some(repr_ty) = repr_ty.get_ident() {
+        match repr_ty.to_string().as_str() {
+            "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128"
+            | "usize" => Some(repr_ty.clone()),
+
+            _ => None,
         }
-        _ => Ident::new("isize", Span::call_site()),
+    } else {
+        None
     };
+    let compiler_repr_ty = compiler_repr_ty.unwrap_or(Ident::new("isize", Span::call_site()));
 
     let new_enum = convert_enum(&input, &compiler_repr_ty, implicit);
     let mut ret: TokenStream = new_enum.into_token_stream();
@@ -257,7 +262,7 @@ fn EnumRepr_impl(args: TokenStream, input: TokenStream) -> TokenStream {
     ret
 }
 
-fn generate_code(input: &ItemEnum, repr_ty: &Ident) -> TokenStream {
+fn generate_code(input: &ItemEnum, repr_ty: &Path) -> TokenStream {
     let ty = input.ident.clone();
     let vis = input.vis.clone();
     let (names, discrs) = extract_variants(input);
@@ -322,18 +327,16 @@ fn extract_variants(input: &ItemEnum) -> (Vec<Ident>, Vec<Expr>) {
     (names, discrs)
 }
 
-fn get_args(args: TokenStream) -> syn::Result<(Ident, bool)> {
-    let mut repr_type: Option<Ident> = None;
+fn get_args(args: TokenStream) -> syn::Result<(Path, bool)> {
+    let mut repr_type: Option<Path> = None;
     let mut implicit: Option<bool> = None;
     let parser = syn::meta::parser(|meta| {
         if meta.path.is_ident("type") {
             if repr_type.is_some() {
                 return Err(meta.error("duplicate property"));
             }
-            repr_type = Some(Ident::new(
-                &meta.value()?.parse::<LitStr>()?.value(),
-                Span::call_site(),
-            ));
+            let str = meta.value()?.parse::<LitStr>()?;
+            repr_type = Some(str.parse::<Path>()?);
             Ok(())
         } else if meta.path.is_ident("implicit") {
             if implicit.is_some() {
@@ -348,7 +351,7 @@ fn get_args(args: TokenStream) -> syn::Result<(Ident, bool)> {
     syn::parse::Parser::parse2(parser, args)?;
     match repr_type {
         Some(repr_ty) => Ok((repr_ty, implicit.unwrap_or(false))),
-        None => panic!("\"type \" parameter is required"),
+        None => panic!("\"type\" parameter is required"),
     }
 }
 
