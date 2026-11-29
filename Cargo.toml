@@ -1,6 +1,6 @@
 [package]
 name = "enum-repr"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.85.0"
 authors = ["Dominica Safonova <domi@domisafonova.net>"]
@@ -10,9 +10,7 @@ readme = "README.md"
 keywords = ["constant", "discriminant", "enum", "repr"]
 categories = ["no-std", "rust-patterns"]
 license = "MIT OR Apache-2.0"
-
-[exclude]
-["test/"]
+exclude = ["test/", ".github", ".gitignore"]
 
 [lib]
 proc-macro = true
