@@ -16,6 +16,7 @@
 //! fn repr(&self) -> EnumReprType
 //! fn from_repr(x: EnumReprType) -> Option<Self>
 //! ```
+//! and the respective `From` and `TryFrom` implementations.
 //! The real enum discriminant is usually forced to be `#[repr(isize)]`.
 //! If `u*` or `i*` types are used for the discriminant, the actual enum
 //! representation is made to be `#[repr(that_type_specified)]`.
@@ -32,11 +33,11 @@
 //! extern crate enum_repr;
 //! extern crate libc;
 //!
-//! use libc::*;
+//! use libc::{IPPROTO_IP, IPPROTO_IPV6};
 //!
 //! use enum_repr::EnumRepr;
 //!
-//! #[EnumRepr(type = "c_int")]
+//! #[EnumRepr(type = "::libc::c_int")]
 //! #[derive(Debug, PartialEq)]
 //! pub enum IpProto {
 //!     IP = IPPROTO_IP,

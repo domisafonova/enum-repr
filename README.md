@@ -39,7 +39,9 @@ fn main() {
 
 # Changes
 
-Version 0.3.0 fixed a bug that allowed parameter duplicates.
+Version 0.3.1 added support for using paths in the `type` argument.
+
+Version 0.3.0 added `From` and `TryFrom` implementations and fixed a bug that allowed parameter duplicates.
 
 # License
 
